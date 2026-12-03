@@ -101,7 +101,7 @@ section{margin-bottom:26px}
 <div id="library">
   <header>
     <div class="row"><h1>漫畫<span>書櫃</span></h1>
-      <select id="sort"><option value="recent">最近閱讀</option><option value="name">名稱</option><option value="added">加入時間</option></select>
+      <button class="ibtn" id="drivebtn" aria-label="雲端硬碟">☁</button><select id="sort"><option value="recent">最近閱讀</option><option value="name">名稱</option><option value="added">加入時間</option></select>
     </div>
     <input id="search" type="search" placeholder="搜尋書名、作者…">
     <div class="chips" id="filters">
@@ -223,13 +223,15 @@ async function readZip(blob) {
 }
 async function zipEntryBlob(blob, ent) {
   if (ent.flags & 1) throw new Error('壓縮檔有加密，無法開啟');
-  const h = new DataView(await blob.slice(ent.off, ent.off + 30).arrayBuffer());
-  const start = ent.off + 30 + h.getUint16(26, true) + h.getUint16(28, true);
-  const raw = blob.slice(start, start + ent.comp);
+  const size = blob.size;
+  let buf = await blob.slice(ent.off, Math.min(size, ent.off + 30 + ent.comp + 1024)).arrayBuffer();   // 一次抓 header + 資料
+  const h = new DataView(buf), start = 30 + h.getUint16(26, true) + h.getUint16(28, true);
+  if (start + ent.comp > buf.byteLength) buf = await blob.slice(ent.off + start, ent.off + start + ent.comp).arrayBuffer();
+  else buf = buf.slice(start, start + ent.comp);
   const type = IMG_EXT[extOf(ent.name)];
-  if (ent.method === 0) return new Blob([raw], {type});
+  if (ent.method === 0) return new Blob([buf], {type});
   if (ent.method === 8) {
-    const b = await new Response(raw.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
+    const b = await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
     return new Blob([b], {type});
   }
   throw new Error('不支援的壓縮方式 ' + ent.method);
@@ -303,6 +305,134 @@ function openSheet(html, onClick) {
 }
 function closeSheet() { const s = $('#shade'); if (s) s.remove(); }
 
+/* ================= Google 雲端硬碟 ================= */
+const DRV = {cfg: Object.assign({clientId:'', folderId:''}, JSON.parse(localStorage.getItem('mrm-drive') || '{}')), token: null, exp: 0, stack: []};
+const saveDrv = () => localStorage.setItem('mrm-drive', JSON.stringify(DRV.cfg));
+function loadGsi() {
+  return new Promise((res, rej) => {
+    if (window.google && google.accounts) return res();
+    const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client';
+    s.onload = res; s.onerror = () => rej(new Error('無法載入 Google 登入（請檢查網路）')); document.head.appendChild(s);
+  });
+}
+async function driveToken() {
+  if (DRV.token && Date.now() < DRV.exp - 60000) return DRV.token;
+  if (!DRV.cfg.clientId) throw new Error('尚未設定 Client ID（點書櫃右上 ☁）');
+  await loadGsi();
+  return new Promise((res, rej) => {
+    const tc = google.accounts.oauth2.initTokenClient({
+      client_id: DRV.cfg.clientId, scope: 'https://www.googleapis.com/auth/drive.readonly',
+      callback: r => { if (r.error) return rej(new Error(r.error_description || r.error));
+        DRV.token = r.access_token; DRV.exp = Date.now() + r.expires_in * 1000; localStorage.setItem('mrm-drive-ok', '1'); res(DRV.token); },
+      error_callback: e => rej(new Error(e.type === 'popup_closed' ? '已取消登入' : (e.message || e.type || '登入失敗'))),
+    });
+    tc.requestAccessToken({prompt: localStorage.getItem('mrm-drive-ok') ? '' : 'consent'});
+  });
+}
+async function driveFetch(url, headers = {}, retry = 2) {
+  const r = await fetch(url, {headers: {...headers, Authorization: 'Bearer ' + await driveToken()}});
+  if (r.status === 401 && retry) { DRV.token = null; return driveFetch(url, headers, retry - 1); }
+  if ((r.status === 429 || r.status >= 500) && retry) { await sleep(800); return driveFetch(url, headers, retry - 1); }
+  return r;
+}
+const driveMedia = id => `https://www.googleapis.com/drive/v3/files/${id}?alt=media&supportsAllDrives=true`;
+/* 遠端檔案：假裝成 Blob，只用 Range 抓需要的位元組 */
+function driveSource(id, size) {
+  return {size, slice: (a, b) => ({arrayBuffer: async () => {
+    const r = await driveFetch(driveMedia(id), {Range: `bytes=${a}-${b - 1}`});
+    if (r.status !== 206 && !(r.status === 200 && a === 0 && b >= size)) throw new Error('雲端硬碟讀取失敗 (' + r.status + ')');
+    return r.arrayBuffer();
+  }})};
+}
+async function driveList(folderId) {
+  const out = []; let tok = '';
+  do {
+    const q = encodeURIComponent(`'${folderId}' in parents and trashed=false`);
+    const r = await driveFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=nextPageToken,files(id,name,mimeType,size)&pageSize=1000&orderBy=name&supportsAllDrives=true&includeItemsFromAllDrives=true` + (tok ? '&pageToken=' + tok : ''));
+    if (!r.ok) throw new Error('列出資料夾失敗 (' + r.status + ')，請確認資料夾網址與權限');
+    const j = await r.json(); out.push(...j.files); tok = j.nextPageToken || '';
+  } while (tok);
+  return out;
+}
+const isComic = f => /\.(zip|cbz)$/i.test(f.name);
+async function addDriveBook(f) {
+  if (BOOKS.some(b => b.driveId === f.id)) return false;
+  const title = f.name.replace(/\.(zip|cbz)$/i, ''), src = driveSource(f.id, +f.size);
+  const ents = await readZip(src);
+  if (!ents.length) throw new Error('裡面沒有圖片');
+  const cover = await makeCover(await zipEntryBlob(src, ents[0]));
+  const {author, name} = parseMeta(title);
+  const b = {id: uid(), kind: 'drive', driveId: f.id, title, name, author, pages: ents.length, size: +f.size, added: Date.now(),
+    cover, page: 0, total: ents.length, time: 0, fav: false};
+  await DB.put(b); BOOKS.push(b); return true;
+}
+async function downloadOffline(b) {
+  toast('下載中 0%…', 600000);
+  try {
+    const r = await driveFetch(driveMedia(b.driveId)); if (!r.ok) throw new Error('下載失敗 (' + r.status + ')');
+    const rd = r.body.getReader(), chunks = []; let got = 0, last = 0;
+    for (;;) { const {done, value} = await rd.read(); if (done) break; chunks.push(value); got += value.length;
+      if (Date.now() - last > 500) { last = Date.now(); toast(`下載中 ${Math.round(got / b.size * 100)}%…`, 600000); } }
+    const nb = {...b, kind: 'zip'}; delete nb.driveId;
+    await DB.addBook(nb, new Blob(chunks, {type: 'application/zip'}));
+    toast('已下載，可離線閱讀'); await loadBooks();
+  } catch (e) { toast('下載失敗：' + (e.name === 'QuotaExceededError' ? '手機儲存空間不足' : e.message), 3500); }
+}
+
+const sheetSet = html => { const s = $('#sheet'); if (s) s.innerHTML = html; };
+function driveSetupHtml() {
+  return `<h3>☁ 連結 Google 雲端硬碟</h3>
+    <div class="opt" style="display:block;color:var(--mute);font-size:12.5px;line-height:1.7">
+    1. 在 Google Cloud Console 建立「OAuth 用戶端 ID」（類型：網頁應用程式），並啟用 Google Drive API<br>
+    2. 「已授權的 JavaScript 來源」填：<b style="color:var(--text)">${esc(location.origin)}</b><br>
+    3. OAuth 同意畫面設為「測試中」，把自己的 Gmail 加到測試使用者</div>
+    <div class="opt" style="display:block"><input id="dcid" style="width:100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:14px" placeholder="Client ID（xxxx.apps.googleusercontent.com）" value="${esc(DRV.cfg.clientId)}"></div>
+    <div class="opt" style="display:block"><input id="dfid" style="width:100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:14px" placeholder="漫畫資料夾網址（drive.google.com/drive/folders/…）" value="${esc(DRV.cfg.folderId)}"></div>
+    <button class="act" data-d="save" style="color:var(--accent)">儲存並連線</button>`;
+}
+async function driveBrowse(folderId) {
+  sheetSet('<h3>☁ 雲端硬碟</h3><div class="opt" style="color:var(--mute)">讀取中…（第一次會跳出 Google 登入）</div>');
+  try {
+    const items = await driveList(folderId);
+    const folders = items.filter(f => f.mimeType === 'application/vnd.google-apps.folder'), comics = items.filter(isComic);
+    const have = new Set(BOOKS.map(b => b.driveId));
+    const mb = f => (f.size / 1048576).toFixed(0) + ' MB';
+    sheetSet(`<h3>☁ 雲端硬碟</h3>
+      ${DRV.stack.length ? '<button class="act" data-d="up">↑ 上一層</button>' : ''}
+      ${folders.map(f => `<button class="act" data-d="folder" data-id="${f.id}">📁 ${esc(f.name)}</button>`).join('')}
+      ${comics.map(f => `<button class="act" data-d="add" data-id="${f.id}" data-n="${esc(f.name)}" data-s="${f.size}">${have.has(f.id) ? '✓' : '＋'} ${esc(f.name)} <span style="color:var(--mute);font-size:12px">${mb(f)}</span></button>`).join('')}
+      ${!folders.length && !comics.length ? '<div class="opt" style="color:var(--mute)">這個資料夾裡沒有 zip / cbz</div>' : ''}
+      ${comics.some(f => !have.has(f.id)) ? '<button class="act" data-d="all" style="color:var(--accent)">全部加入書櫃</button>' : ''}
+      <button class="act" data-d="setup" style="color:var(--mute);font-size:14px">⚙ 設定 / 重新登入</button>`);
+    DRV.items = comics;
+  } catch (e) { sheetSet(`<h3>☁ 雲端硬碟</h3><div class="opt" style="color:#ff7b72">${esc(e.message)}</div><button class="act" data-d="setup">⚙ 設定</button><button class="act" data-d="retry">重試</button>`); }
+}
+function openDrive() {
+  DRV.stack = [];
+  openSheet('', async e => {
+    const a = e.target.closest('[data-d]'); if (!a) return; const d = a.dataset.d, cur = () => DRV.stack.at(-1) || DRV.cfg.folderId;
+    try {
+      if (d === 'setup') return sheetSet(driveSetupHtml());
+      if (d === 'save') {
+        const fm = $('#dfid').value.trim().match(/folders\/([\w-]+)|^([\w-]{20,})$/);
+        DRV.cfg.clientId = $('#dcid').value.trim(); DRV.cfg.folderId = fm ? (fm[1] || fm[2]) : '';
+        if (!DRV.cfg.clientId || !DRV.cfg.folderId) return toast('請填入 Client ID 與資料夾網址');
+        saveDrv(); DRV.token = null; return driveBrowse(DRV.cfg.folderId);
+      }
+      if (d === 'folder') { DRV.stack.push(a.dataset.id); return driveBrowse(a.dataset.id); }
+      if (d === 'up') { DRV.stack.pop(); return driveBrowse(cur()); }
+      if (d === 'retry') return driveBrowse(cur());
+      if (d === 'add') { const f = {id: a.dataset.id, name: a.dataset.n, size: a.dataset.s};
+        a.textContent = '加入中…'; const ok = await addDriveBook(f); renderShelf(); updateUsage(); toast(ok ? '已加入書櫃' : '已經在書櫃了'); return driveBrowse(cur()); }
+      if (d === 'all') { let n = 0; for (const f of DRV.items) { if (BOOKS.some(b => b.driveId === f.id)) continue;
+          toast(`加入中 ${++n}…`, 60000); try { await addDriveBook(f); } catch (err) { toast(f.name + '：' + err.message, 2500); await sleep(2600); } }
+        renderShelf(); updateUsage(); toast('完成'); return driveBrowse(cur()); }
+    } catch (err) { toast(err.message, 3000); driveBrowse(cur()); }
+  });
+  if (!DRV.cfg.clientId || !DRV.cfg.folderId) sheetSet(driveSetupHtml()); else driveBrowse(DRV.cfg.folderId);
+}
+$('#drivebtn').addEventListener('click', openDrive);
+
 /* ================= 書櫃 ================= */
 let BOOKS = [], filter = 'all';
 const coverUrls = new Map();
@@ -317,6 +447,7 @@ function status(b) { if (!b.time) return 'unread'; return b.page >= b.total - 1 
 function card(b) {
   const st = status(b), pct = b.total ? Math.round((b.page + 1) / b.total * 100) : 0;
   return `<div class="card" data-id="${b.id}"><div class="cover"><img src="${coverUrl(b)}" alt="">
+    ${b.kind === 'drive' ? '<span class="badge" style="top:auto;bottom:10px">☁</span>' : ''}
     ${st === 'done' ? '<span class="badge">已讀完</span>' : st === 'reading' ? `<span class="badge">${b.page + 1}/${b.total}</span>` : ''}
     <button class="more ${b.fav ? 'fav' : ''}" data-more="${b.id}">${b.fav ? '★' : '⋯'}</button>
     ${st !== 'unread' ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</div>
@@ -358,13 +489,15 @@ function bookMenu(b) {
     <button class="act" data-a="fav">${b.fav ? '取消收藏' : '★ 加入收藏'}</button>
     <button class="act" data-a="unread">標記為未讀</button>
     <button class="act" data-a="done">標記為已讀完</button>
-    <button class="act danger" data-a="del">從手機移除這本</button>`, async e => {
+    ${b.kind === 'drive' ? '<button class="act" data-a="dl">⬇ 下載到手機（離線閱讀）</button>' : ''}
+    <button class="act danger" data-a="del">${b.kind === 'drive' ? '從書櫃移除' : '從手機移除這本'}</button>`, async e => {
     const a = e.target.closest('[data-a]'); if (!a) return;
     if (a.dataset.a === 'fav') b.fav = !b.fav;
     else if (a.dataset.a === 'unread') { b.page = 0; b.time = 0; }
     else if (a.dataset.a === 'done') { b.page = b.total - 1; b.time = Date.now(); }
+    else if (a.dataset.a === 'dl') { closeSheet(); return downloadOffline(b); }
     else if (a.dataset.a === 'del') {
-      if (!confirm(`移除「${b.name}」？\n（只會刪除手機上的匯入副本）`)) return;
+      if (!confirm(`移除「${b.name}」？\n（不會刪除雲端硬碟或原始檔案）`)) return;
       closeSheet(); await DB.del(b.id); URL.revokeObjectURL(coverUrls.get(b.id)); coverUrls.delete(b.id);
       return loadBooks();
     }
@@ -401,9 +534,9 @@ async function openBook(id) {
   $('#reader').classList.add('ui-off'); $('#loading').classList.remove('hidden');
   $('#rtitle').textContent = b.title;
   try {
-    const f = await DB.getFile(id);
     R.book = b; R.urls = new Map();
-    if (b.kind === 'imgs') R.ents = f; else { R.blob = f; R.ents = await readZip(f); }
+    if (b.kind === 'drive') { R.blob = driveSource(b.driveId, b.size); R.ents = await readZip(R.blob); }
+    else { const f = await DB.getFile(id); if (b.kind === 'imgs') R.ents = f; else { R.blob = f; R.ents = await readZip(f); } }
   } catch (e) { toast('開啟失敗：' + e.message, 3000); location.hash = ''; return; }
   R.total = R.ents.length;
   R.idx = Math.min(b.page >= b.total - 1 ? 0 : b.page, R.total - 1);
