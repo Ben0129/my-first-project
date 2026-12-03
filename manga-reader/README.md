@@ -16,3 +16,12 @@
 3. 瀏覽器選單 →「加入主畫面」
 
 > 檔案只存在你手機的瀏覽器儲存空間，不會上傳。
+
+## 串接 Google 雲端硬碟
+書櫃右上角 ☁：登入後可瀏覽雲端硬碟資料夾，把 zip/cbz 加入書櫃。雲端書用 Range 請求只抓正在看的頁面，不必整包下載；也可在書的選單「下載到手機」離線看。
+
+一次性設定（只讀權限 `drive.readonly`，token 只存在瀏覽器記憶體）：
+1. Google Cloud Console 建立專案 → 啟用 **Google Drive API**
+2. 「OAuth 同意畫面」→ 外部、狀態保持「測試中」，把自己的 Gmail 加為測試使用者
+3. 「憑證」→ 建立 **OAuth 用戶端 ID**（網頁應用程式），「已授權的 JavaScript 來源」填網站網址（例：`https://ben0129.github.io`）
+4. 在 App 的 ☁ 貼上 Client ID 與資料夾網址
