@@ -1,0 +1,15 @@
+{
+  "name": "漫畫書櫃",
+  "short_name": "漫畫書櫃",
+  "description": "手機漫畫閱讀器：匯入 zip / cbz 即可離線閱讀",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#121214",
+  "theme_color": "#121214",
+  "icons": [
+    {"src": "icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ]
+}

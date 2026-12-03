@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#121214">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="漫畫書櫃">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>漫畫書櫃</title>
+<style>
+:root{--bg:#121214;--panel:#1c1c20;--line:#2c2c32;--text:#e9e7e2;--mute:#8e8b85;--accent:#e8735a;--accent2:#f2b8a8;
+  --sat:env(safe-area-inset-top);--sab:env(safe-area-inset-bottom);--sal:env(safe-area-inset-left);--sar:env(safe-area-inset-right)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);overscroll-behavior:none;
+  font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
+input{font:inherit;color:var(--text)}
+.hidden{display:none!important}
+
+/* ---------- 書櫃 ---------- */
+#library{min-height:100%;padding-bottom:calc(96px + var(--sab))}
+header{position:sticky;top:0;z-index:5;background:rgba(18,18,20,.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+  border-bottom:1px solid var(--line);padding:calc(10px + var(--sat)) calc(14px + var(--sar)) 10px calc(14px + var(--sal))}
+.row{display:flex;align-items:center;gap:10px}
+h1{margin:0;font-size:19px;letter-spacing:.08em;flex:1}
+h1 span{color:var(--accent)}
+#search{width:100%;margin-top:10px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:16px}
+.chips{display:flex;gap:6px;margin-top:10px;overflow-x:auto;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;padding:7px 14px;border-radius:99px;border:1px solid var(--line);color:var(--mute);font-size:14px}
+.chip.on{border-color:var(--accent);color:var(--text);background:rgba(232,115,90,.14)}
+select{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:14px}
+main{padding:16px calc(14px + var(--sar)) 0 calc(14px + var(--sal))}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:18px 12px}
+.card{position:relative;cursor:pointer}
+.cover{aspect-ratio:7/10;border-radius:10px;overflow:hidden;background:var(--panel);position:relative;box-shadow:0 4px 14px rgba(0,0,0,.35)}
+.cover img{width:100%;height:100%;object-fit:cover;display:block}
+.bar{position:absolute;left:0;right:0;bottom:0;height:4px;background:rgba(0,0,0,.5)}
+.bar i{display:block;height:100%;background:var(--accent)}
+.badge{position:absolute;top:7px;left:7px;font-size:11px;padding:3px 7px;border-radius:6px;background:rgba(0,0,0,.68)}
+.more{position:absolute;top:4px;right:4px;width:34px;height:34px;border-radius:50%;background:rgba(0,0,0,.55);display:grid;place-items:center;font-size:17px;color:#fffd}
+.more.fav{color:#ffc857}
+.meta{padding:7px 2px 0}
+.meta .t{font-size:13.5px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.meta .a{font-size:12px;color:var(--mute);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+h2{font-size:13px;color:var(--mute);font-weight:500;letter-spacing:.1em;margin:4px 0 12px}
+section{margin-bottom:26px}
+.empty{color:var(--mute);padding:70px 20px;text-align:center;line-height:1.9}
+.empty b{color:var(--text);font-size:17px}
+#usage{color:var(--mute);font-size:12px;text-align:center;padding:10px}
+#fab{position:fixed;right:calc(18px + var(--sar));bottom:calc(20px + var(--sab));z-index:6;width:58px;height:58px;border-radius:50%;
+  background:var(--accent);color:#fff;font-size:32px;line-height:1;box-shadow:0 6px 18px rgba(0,0,0,.5);display:grid;place-items:center}
+
+/* ---------- 閱讀器 ---------- */
+#reader{position:fixed;inset:0;background:#000;z-index:20;user-select:none;-webkit-user-select:none;overflow:hidden}
+#stage{position:absolute;inset:0;touch-action:none;overflow:hidden}
+#wrap{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
+#wrap img{display:block;-webkit-user-drag:none;pointer-events:none}
+#scroll{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch}
+#scroll .pg{margin:0 auto;max-width:900px;min-height:70vh;background:#0a0a0a}
+#scroll .pg img{width:100%;display:block}
+#scroll .pg.loaded{min-height:0}
+.tb{position:absolute;left:0;right:0;z-index:5;background:rgba(20,20,22,.95);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+  display:flex;align-items:center;gap:10px;padding:10px calc(12px + var(--sar)) 10px calc(12px + var(--sal));transition:transform .2s,opacity .2s}
+#top{top:0;border-bottom:1px solid var(--line);padding-top:calc(10px + var(--sat))}
+#bottom{bottom:0;border-top:1px solid var(--line);padding-bottom:calc(12px + var(--sab))}
+#reader.ui-off #top{transform:translateY(-100%);opacity:0;pointer-events:none}
+#reader.ui-off #bottom{transform:translateY(100%);opacity:0;pointer-events:none}
+.ibtn{min-width:42px;height:42px;border-radius:10px;border:1px solid var(--line);display:grid;place-items:center;padding:0 12px;font-size:15px}
+#rtitle{flex:1;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#pnum{font-variant-numeric:tabular-nums;font-size:13px;color:var(--mute);min-width:64px;text-align:center}
+#slider{flex:1;accent-color:var(--accent);direction:ltr;height:34px}
+#slider.rtl{direction:rtl}
+#loading{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);z-index:4;pointer-events:none}
+
+/* ---------- 彈出面板 ---------- */
+#shade{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:40;display:flex;align-items:flex-end;justify-content:center}
+#sheet{width:100%;max-width:520px;background:var(--panel);border-radius:18px 18px 0 0;padding:16px 16px calc(18px + var(--sab));
+  border:1px solid var(--line);border-bottom:0;max-height:80vh;overflow-y:auto}
+#sheet h3{margin:0 0 12px;font-size:15px;font-weight:600;word-break:break-all}
+.opt{display:flex;align-items:center;gap:12px;margin:12px 0}
+.opt>span{width:72px;color:var(--mute);font-size:13px;flex:none}
+.seg{flex:1;display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{flex:1;padding:10px 4px;font-size:14px;color:var(--mute)}
+.seg button.on{background:var(--accent);color:#fff}
+.act{display:block;width:100%;text-align:left;padding:14px 4px;font-size:16px;border-bottom:1px solid var(--line)}
+.act:last-child{border-bottom:0}
+.act.danger{color:#ff7b72}
+.chk{margin-left:auto;width:22px;height:22px;accent-color:var(--accent)}
+#toast{position:fixed;left:50%;top:45%;transform:translate(-50%,-50%);background:rgba(0,0,0,.8);padding:10px 18px;border-radius:10px;
+  z-index:60;font-size:14px;pointer-events:none;opacity:0;transition:opacity .25s;max-width:80vw;text-align:center}
+#toast.show{opacity:1}
+</style>
+</head>
+<body>
+
+<div id="library">
+  <header>
+    <div class="row"><h1>漫畫<span>書櫃</span></h1>
+      <select id="sort"><option value="recent">最近閱讀</option><option value="name">名稱</option><option value="added">加入時間</option></select>
+    </div>
+    <input id="search" type="search" placeholder="搜尋書名、作者…">
+    <div class="chips" id="filters">
+      <button class="chip on" data-f="all">全部</button><button class="chip" data-f="reading">閱讀中</button>
+      <button class="chip" data-f="unread">未讀</button><button class="chip" data-f="done">讀完</button><button class="chip" data-f="fav">★ 收藏</button>
+    </div>
+  </header>
+  <main id="shelf"></main>
+  <div id="usage"></div>
+  <button id="fab" aria-label="匯入漫畫">＋</button>
+</div>
+
+<div id="reader" class="hidden ui-off">
+  <div id="stage"><div id="wrap"><img id="pageimg" alt=""></div></div>
+  <div id="scroll" class="hidden"></div>
+  <div id="loading" class="hidden">載入中…</div>
+  <div class="tb" id="top">
+    <button class="ibtn" id="back">←</button>
+    <div id="rtitle"></div>
+    <button class="ibtn" id="setbtn">⚙</button>
+  </div>
+  <div class="tb" id="bottom">
+    <span id="pnum">1 / 1</span>
+    <input type="range" id="slider" min="1" max="1" value="1">
+  </div>
+</div>
+
+<input type="file" id="fileZip" class="hidden" multiple>
+<input type="file" id="fileImg" class="hidden" multiple accept="image/*">
+<div id="toast"></div>
+
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const IMG_EXT = {jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',gif:'image/gif',bmp:'image/bmp',avif:'image/avif'};
+const extOf = n => (n.split('.').pop() || '').toLowerCase();
+const natKey = s => s.replace(/\\/g,'/').split(/(\d+)/).map(t => /^\d+$/.test(t) ? +t : t.toLowerCase());
+const natCmp = (a, b) => { const x = natKey(a), y = natKey(b);
+  for (let i = 0; i < Math.min(x.length, y.length); i++) { if (x[i] === y[i]) continue;
+    return (typeof x[i] === typeof y[i]) ? (x[i] < y[i] ? -1 : 1) : (typeof x[i] === 'number' ? -1 : 1); }
+  return x.length - y.length; };
+
+const S = Object.assign({mode:'single', dir:'rtl', fit:'contain', sort:'recent', wake:true},
+  JSON.parse(localStorage.getItem('mrm-settings') || '{}'));
+const saveS = () => localStorage.setItem('mrm-settings', JSON.stringify(S));
+
+let toastT;
+function toast(msg, ms = 1200) { const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms); }
+
+/* ================= IndexedDB ================= */
+const DB = (() => {
+  let p;
+  const open = () => p || (p = new Promise((res, rej) => {
+    const r = indexedDB.open('manga-reader', 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore('books', {keyPath:'id'}); r.result.createObjectStore('files'); };
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+  const tx = async (stores, mode, fn) => {
+    const d = await open();
+    return new Promise((res, rej) => {
+      const t = d.transaction(stores, mode); let out;
+      const rq = fn(t); if (rq) rq.onsuccess = () => out = rq.result;
+      t.oncomplete = () => res(out); t.onerror = t.onabort = () => rej(t.error || new Error('資料庫錯誤'));
+    });
+  };
+  return {
+    all: () => tx('books', 'readonly', t => t.objectStore('books').getAll()),
+    put: b => tx('books', 'readwrite', t => t.objectStore('books').put(b)),
+    getFile: id => tx('files', 'readonly', t => t.objectStore('files').get(id)),
+    addBook: (b, file) => tx(['books','files'], 'readwrite', t => { t.objectStore('files').put(file, b.id); t.objectStore('books').put(b); }),
+    del: id => tx(['books','files'], 'readwrite', t => { t.objectStore('books').delete(id); t.objectStore('files').delete(id); }),
+  };
+})();
+
+/* ================= ZIP 讀取（不整包載入記憶體） ================= */
+async function readZip(blob) {
+  const size = blob.size;
+  const tail = await blob.slice(Math.max(0, size - 65557), size).arrayBuffer();
+  const dv = new DataView(tail);
+  let e = -1;
+  for (let i = tail.byteLength - 22; i >= 0; i--) if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; }
+  if (e < 0) throw new Error('不是有效的 ZIP / CBZ 檔');
+  let count = dv.getUint16(e + 10, true), cdSize = dv.getUint32(e + 12, true), cdOff = dv.getUint32(e + 16, true);
+  if (count === 0xFFFF || cdOff === 0xFFFFFFFF || cdSize === 0xFFFFFFFF) {           // ZIP64
+    if (e < 20 || dv.getUint32(e - 20, true) !== 0x07064b50) throw new Error('ZIP64 格式無法解析');
+    const eoff = Number(dv.getBigUint64(e - 20 + 8, true));
+    const z = new DataView(await blob.slice(eoff, eoff + 56).arrayBuffer());
+    count = Number(z.getBigUint64(32, true)); cdSize = Number(z.getBigUint64(40, true)); cdOff = Number(z.getBigUint64(48, true));
+  }
+  const cd = await blob.slice(cdOff, cdOff + cdSize).arrayBuffer();
+  const v = new DataView(cd), bytes = new Uint8Array(cd), out = [];
+  const utf8 = new TextDecoder('utf-8', {fatal:true});
+  let p = 0;
+  for (let i = 0; i < count && p + 46 <= cd.byteLength; i++) {
+    if (v.getUint32(p, true) !== 0x02014b50) break;
+    const flags = v.getUint16(p + 8, true), method = v.getUint16(p + 10, true);
+    let comp = v.getUint32(p + 20, true), uncomp = v.getUint32(p + 24, true), off = v.getUint32(p + 42, true);
+    const nl = v.getUint16(p + 28, true), el = v.getUint16(p + 30, true), cl = v.getUint16(p + 32, true);
+    const nameBytes = bytes.subarray(p + 46, p + 46 + nl);
+    let name; try { name = utf8.decode(nameBytes); } catch { try { name = new TextDecoder('gbk').decode(nameBytes); } catch { name = new TextDecoder('latin1').decode(nameBytes); } }
+    if (comp === 0xFFFFFFFF || uncomp === 0xFFFFFFFF || off === 0xFFFFFFFF) {        // ZIP64 extra
+      let q = p + 46 + nl; const end = q + el;
+      while (q + 4 <= end) { const id = v.getUint16(q, true), sz = v.getUint16(q + 2, true);
+        if (id === 1) { let r = q + 4;
+          if (uncomp === 0xFFFFFFFF) { uncomp = Number(v.getBigUint64(r, true)); r += 8; }
+          if (comp === 0xFFFFFFFF) { comp = Number(v.getBigUint64(r, true)); r += 8; }
+          if (off === 0xFFFFFFFF) { off = Number(v.getBigUint64(r, true)); } }
+        q += 4 + sz; }
+    }
+    p += 46 + nl + el + cl;
+    const base = name.split('/').pop();
+    if (name.endsWith('/') || !IMG_EXT[extOf(name)] || name.includes('__MACOSX') || base.startsWith('.')) continue;
+    out.push({name, method, comp, off, flags});
+  }
+  out.sort((a, b) => natCmp(a.name, b.name));
+  return out;
+}
+async function zipEntryBlob(blob, ent) {
+  if (ent.flags & 1) throw new Error('壓縮檔有加密，無法開啟');
+  const h = new DataView(await blob.slice(ent.off, ent.off + 30).arrayBuffer());
+  const start = ent.off + 30 + h.getUint16(26, true) + h.getUint16(28, true);
+  const raw = blob.slice(start, start + ent.comp);
+  const type = IMG_EXT[extOf(ent.name)];
+  if (ent.method === 0) return new Blob([raw], {type});
+  if (ent.method === 8) {
+    const b = await new Response(raw.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
+    return new Blob([b], {type});
+  }
+  throw new Error('不支援的壓縮方式 ' + ent.method);
+}
+
+/* ================= 匯入 ================= */
+function parseMeta(t) {
+  const m = t.match(/^\s*[\[【]([^\]】]+)[\]】]\s*(.*)$/);
+  const author = m ? m[1] : '', rest = m ? m[2] : t;
+  const name = rest.replace(/\s*[\[【(（][^\]】)）]*[\]】)）]\s*/g, ' ').trim() || t;
+  return {author, name};
+}
+async function makeCover(blob) {
+  let bmp;
+  try { bmp = await createImageBitmap(blob); }
+  catch { const u = URL.createObjectURL(blob); try { bmp = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = u; }); } finally { setTimeout(() => URL.revokeObjectURL(u), 3000); } }
+  const w = bmp.width || bmp.naturalWidth, h = bmp.height || bmp.naturalHeight;
+  const sc = Math.min(1, 360 / w), c = document.createElement('canvas');
+  c.width = Math.round(w * sc); c.height = Math.round(h * sc);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  if (bmp.close) bmp.close();
+  return new Promise(res => c.toBlob(res, 'image/jpeg', .8));
+}
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+async function importZips(files) {
+  let ok = 0;
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    const title = f.name.replace(/\.(zip|cbz)$/i, '');
+    if (BOOKS.some(b => b.title === title && b.size === f.size)) { toast('已在書櫃：' + title); continue; }
+    toast(`匯入中 ${i + 1}/${files.length}：${title}`, 60000);
+    try {
+      const ents = await readZip(f);
+      if (!ents.length) throw new Error('裡面沒有圖片');
+      const cover = await makeCover(await zipEntryBlob(f, ents[0]));
+      const {author, name} = parseMeta(title);
+      await DB.addBook({id: uid(), kind:'zip', title, name, author, pages: ents.length, size: f.size, added: Date.now(),
+        cover, page: 0, total: ents.length, time: 0, fav: false}, f);
+      ok++;
+    } catch (e) { toast(`「${title}」匯入失敗：${e.name === 'QuotaExceededError' ? '手機儲存空間不足' : e.message}`, 3500); await sleep(3600); }
+  }
+  if (ok) toast(`已匯入 ${ok} 本`);
+  await loadBooks();
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function importImages(files) {
+  const imgs = [...files].filter(f => IMG_EXT[extOf(f.name)] || f.type.startsWith('image/')).sort((a, b) => natCmp(a.name, b.name));
+  if (!imgs.length) return toast('沒有選到圖片');
+  const title = prompt('這本漫畫要叫什麼名字？', '新漫畫 ' + new Date().toLocaleDateString());
+  if (!title) return;
+  try {
+    const cover = await makeCover(imgs[0]);
+    const {author, name} = parseMeta(title);
+    const blobs = imgs.map(f => f.slice(0, f.size, f.type || IMG_EXT[extOf(f.name)]));
+    await DB.addBook({id: uid(), kind:'imgs', title, name, author, pages: imgs.length, size: imgs.reduce((s, f) => s + f.size, 0),
+      added: Date.now(), cover, page: 0, total: imgs.length, time: 0, fav: false}, blobs);
+    toast('已匯入'); await loadBooks();
+  } catch (e) { toast('匯入失敗：' + e.message, 3000); }
+}
+$('#fileZip').addEventListener('change', e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) importZips(fs); });
+$('#fileImg').addEventListener('change', e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) importImages(fs); });
+
+/* ================= 彈出面板 ================= */
+function openSheet(html, onClick) {
+  closeSheet();
+  const sh = document.createElement('div'); sh.id = 'shade';
+  sh.innerHTML = `<div id="sheet">${html}</div>`;
+  sh.addEventListener('click', e => { if (e.target === sh) return closeSheet(); onClick && onClick(e); });
+  document.body.appendChild(sh);
+}
+function closeSheet() { const s = $('#shade'); if (s) s.remove(); }
+
+/* ================= 書櫃 ================= */
+let BOOKS = [], filter = 'all';
+const coverUrls = new Map();
+const coverUrl = b => { if (!coverUrls.has(b.id)) coverUrls.set(b.id, URL.createObjectURL(b.cover)); return coverUrls.get(b.id); };
+async function loadBooks() { BOOKS = await DB.all(); renderShelf(); updateUsage(); }
+async function updateUsage() {
+  try { const e = await navigator.storage.estimate(); const mb = n => (n / 1048576).toFixed(0);
+    $('#usage').textContent = `共 ${BOOKS.length} 本 · 已用 ${mb(e.usage)} MB／可用約 ${mb(e.quota)} MB`;
+  } catch { $('#usage').textContent = `共 ${BOOKS.length} 本`; }
+}
+function status(b) { if (!b.time) return 'unread'; return b.page >= b.total - 1 ? 'done' : 'reading'; }
+function card(b) {
+  const st = status(b), pct = b.total ? Math.round((b.page + 1) / b.total * 100) : 0;
+  return `<div class="card" data-id="${b.id}"><div class="cover"><img src="${coverUrl(b)}" alt="">
+    ${st === 'done' ? '<span class="badge">已讀完</span>' : st === 'reading' ? `<span class="badge">${b.page + 1}/${b.total}</span>` : ''}
+    <button class="more ${b.fav ? 'fav' : ''}" data-more="${b.id}">${b.fav ? '★' : '⋯'}</button>
+    ${st !== 'unread' ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</div>
+    <div class="meta"><div class="t">${esc(b.name)}</div><div class="a">${esc(b.author || '　')}</div></div></div>`;
+}
+function renderShelf() {
+  const q = $('#search').value.trim().toLowerCase();
+  const coll = new Intl.Collator('zh-Hant', {numeric: true});
+  const cmp = {name: (a, b) => coll.compare(a.name, b.name), added: (a, b) => b.added - a.added,
+    recent: (a, b) => (b.time - a.time) || (b.added - a.added)}[S.sort];
+  const list = BOOKS.filter(b => {
+    if (q && !(b.title + ' ' + b.author).toLowerCase().includes(q)) return false;
+    if (filter === 'fav') return b.fav;
+    if (filter !== 'all') return status(b) === filter;
+    return true;
+  }).sort(cmp);
+  if (!BOOKS.length) { $('#shelf').innerHTML = `<div class="empty"><b>書櫃是空的</b><br>點右下角 ＋ 匯入手機裡的<br>.zip / .cbz 漫畫壓縮檔<br>（匯入後可離線閱讀，進度自動記錄）</div>`; return; }
+  const names = {all:'全部漫畫', reading:'閱讀中', unread:'未讀', done:'讀完', fav:'收藏'};
+  let html = '';
+  const reading = BOOKS.filter(b => status(b) === 'reading').sort((a, b) => b.time - a.time).slice(0, 4);
+  if (filter === 'all' && !q && reading.length) html += `<section><h2>繼續閱讀</h2><div class="grid">${reading.map(card).join('')}</div></section>`;
+  html += `<section><h2>${names[filter]}（${list.length}）</h2>` + (list.length ? `<div class="grid">${list.map(card).join('')}</div>` : '<div class="empty">沒有符合的漫畫</div>') + '</section>';
+  $('#shelf').innerHTML = html;
+}
+$('#sort').value = S.sort;
+$('#sort').addEventListener('change', e => { S.sort = e.target.value; saveS(); renderShelf(); });
+$('#search').addEventListener('input', renderShelf);
+$('#filters').addEventListener('click', e => {
+  const c = e.target.closest('.chip'); if (!c) return;
+  filter = c.dataset.f; document.querySelectorAll('#filters .chip').forEach(x => x.classList.toggle('on', x === c)); renderShelf();
+});
+$('#shelf').addEventListener('click', e => {
+  const m = e.target.closest('[data-more]');
+  if (m) { e.stopPropagation(); return bookMenu(BOOKS.find(b => b.id === m.dataset.more)); }
+  const c = e.target.closest('.card'); if (c) location.hash = '#/read/' + c.dataset.id;
+});
+function bookMenu(b) {
+  openSheet(`<h3>${esc(b.name)}</h3>
+    <button class="act" data-a="fav">${b.fav ? '取消收藏' : '★ 加入收藏'}</button>
+    <button class="act" data-a="unread">標記為未讀</button>
+    <button class="act" data-a="done">標記為已讀完</button>
+    <button class="act danger" data-a="del">從手機移除這本</button>`, async e => {
+    const a = e.target.closest('[data-a]'); if (!a) return;
+    if (a.dataset.a === 'fav') b.fav = !b.fav;
+    else if (a.dataset.a === 'unread') { b.page = 0; b.time = 0; }
+    else if (a.dataset.a === 'done') { b.page = b.total - 1; b.time = Date.now(); }
+    else if (a.dataset.a === 'del') {
+      if (!confirm(`移除「${b.name}」？\n（只會刪除手機上的匯入副本）`)) return;
+      closeSheet(); await DB.del(b.id); URL.revokeObjectURL(coverUrls.get(b.id)); coverUrls.delete(b.id);
+      return loadBooks();
+    }
+    closeSheet(); await DB.put(b); renderShelf();
+  });
+}
+$('#fab').addEventListener('click', () => openSheet(`<h3>匯入漫畫</h3>
+  <button class="act" data-a="zip">📦 選擇壓縮檔（.zip / .cbz，可多選）</button>
+  <button class="act" data-a="img">🖼 選擇圖片（組成一本）</button>`, e => {
+  const a = e.target.closest('[data-a]'); if (!a) return; closeSheet();
+  (a.dataset.a === 'zip' ? $('#fileZip') : $('#fileImg')).click();
+}));
+
+/* ================= 閱讀器 ================= */
+const R = {book: null, blob: null, ents: null, idx: 0, urls: new Map(), tok: 0};
+const stage = $('#stage'), wrap = $('#wrap'), img = $('#pageimg');
+
+async function pageBlob(i) {
+  if (R.book.kind === 'imgs') return R.ents[i];
+  return zipEntryBlob(R.blob, R.ents[i]);
+}
+function pageUrl(i) {
+  if (!R.urls.has(i)) R.urls.set(i, pageBlob(i).then(b => URL.createObjectURL(b)));
+  return R.urls.get(i);
+}
+function dropUrls(keep) {
+  for (const [k, p] of R.urls) if (!keep(k)) { R.urls.delete(k); p.then(u => URL.revokeObjectURL(u), () => {}); }
+}
+
+async function openBook(id) {
+  const b = BOOKS.find(x => x.id === id);
+  if (!b) { location.hash = ''; return; }
+  $('#library').classList.add('hidden'); $('#reader').classList.remove('hidden');
+  $('#reader').classList.add('ui-off'); $('#loading').classList.remove('hidden');
+  $('#rtitle').textContent = b.title;
+  try {
+    const f = await DB.getFile(id);
+    R.book = b; R.urls = new Map();
+    if (b.kind === 'imgs') R.ents = f; else { R.blob = f; R.ents = await readZip(f); }
+  } catch (e) { toast('開啟失敗：' + e.message, 3000); location.hash = ''; return; }
+  R.total = R.ents.length;
+  R.idx = Math.min(b.page >= b.total - 1 ? 0 : b.page, R.total - 1);
+  document.title = b.name;
+  $('#slider').max = R.total;
+  $('#loading').classList.add('hidden');
+  wakeLock(true);
+  applySettings();
+  setTimeout(() => { if (R.book === b) toast('點中間叫出選單・左右點擊或滑動翻頁', 2000); }, 300);
+}
+function closeBook() {
+  closeSheet(); wakeLock(false);
+  dropUrls(() => false); R.book = null; R.tok++;
+  img.removeAttribute('src'); $('#scroll').innerHTML = ''; if (io1) io1.disconnect(); if (io2) io2.disconnect();
+  $('#reader').classList.add('hidden'); $('#library').classList.remove('hidden');
+  document.title = '漫畫書櫃'; loadBooks();
+}
+
+/* ----- 進度 ----- */
+let saveT;
+function saveProgress() {
+  clearTimeout(saveT);
+  saveT = setTimeout(() => { const b = R.book; if (!b) return; b.page = R.idx; b.total = R.total; b.time = Date.now(); DB.put(b); }, 500);
+}
+function updateUI() {
+  $('#pnum').textContent = (R.idx + 1) + ' / ' + R.total;
+  $('#slider').value = R.idx + 1; $('#slider').classList.toggle('rtl', S.dir === 'rtl');
+}
+
+/* ----- 單頁模式（含縮放） ----- */
+const Z = {s: 1, x: 0, y: 0};
+function layoutImg() {
+  const nw = img.naturalWidth, nh = img.naturalHeight; if (!nw) return;
+  const vw = stage.clientWidth, vh = stage.clientHeight;
+  const k = S.fit === 'width' ? vw / nw : Math.min(vw / nw, vh / nh);
+  img.style.width = nw * k + 'px'; img.style.height = nh * k + 'px';
+}
+function clampZ() {
+  const w = img.offsetWidth * Z.s, h = img.offsetHeight * Z.s, vw = stage.clientWidth, vh = stage.clientHeight;
+  Z.x = w <= vw ? (vw - w) / 2 : Math.min(0, Math.max(vw - w, Z.x));
+  Z.y = h <= vh ? (vh - h) / 2 : Math.min(0, Math.max(vh - h, Z.y));
+  wrap.style.transform = `translate(${Z.x}px,${Z.y}px) scale(${Z.s})`;
+}
+function resetZoom() { Z.s = 1; Z.x = 0; Z.y = 0; layoutImg(); clampZ(); }
+async function show(i) {
+  i = Math.max(0, Math.min(R.total - 1, i)); R.idx = i;
+  const tk = ++R.tok;
+  let url; try { url = await pageUrl(i); } catch (e) { return toast('讀取失敗：' + e.message, 2500); }
+  if (tk !== R.tok) return;
+  img.src = url;
+  try { await img.decode(); } catch {}
+  if (tk !== R.tok) return;
+  resetZoom(); updateUI(); saveProgress();
+  for (const j of [i + 1, i + 2, i - 1]) if (j >= 0 && j < R.total) pageUrl(j).catch(() => {});
+  dropUrls(k => k >= i - 2 && k <= i + 3);
+}
+const turn = d => {                       // d: +1 下一頁 / -1 上一頁
+  const n = R.idx + d;
+  if (n < 0) return toast('已經是第一頁'); if (n >= R.total) return toast('已經是最後一頁');
+  show(n);
+};
+const goLeft = () => turn(S.dir === 'rtl' ? 1 : -1), goRight = () => turn(S.dir === 'rtl' ? -1 : 1);
+const toggleUI = () => $('#reader').classList.toggle('ui-off');
+
+/* 觸控：單指拖曳/滑動翻頁、雙指縮放、中間雙擊放大 */
+const ptrs = new Map(); let G = null, lastTap = 0, tapTimer = 0;
+stage.addEventListener('pointerdown', e => {
+  stage.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, {x: e.clientX, y: e.clientY});
+  if (ptrs.size === 1) G = {t: Date.now(), sx: e.clientX, sy: e.clientY, moved: false, x0: Z.x, y0: Z.y, pinch: false};
+  else if (ptrs.size === 2 && G) {
+    const [a, b] = [...ptrs.values()]; G.pinch = true; G.moved = true;
+    G.d0 = Math.hypot(a.x - b.x, a.y - b.y) || 1; G.s0 = Z.s;
+    const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2; G.px = (cx - Z.x) / Z.s; G.py = (cy - Z.y) / Z.s;
+  }
+});
+stage.addEventListener('pointermove', e => {
+  if (!ptrs.has(e.pointerId) || !G) return;
+  ptrs.get(e.pointerId).x = e.clientX; ptrs.get(e.pointerId).y = e.clientY;
+  if (G.pinch && ptrs.size >= 2) {
+    const [a, b] = [...ptrs.values()];
+    const s = Math.min(5, Math.max(1, G.s0 * Math.hypot(a.x - b.x, a.y - b.y) / G.d0));
+    const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+    Z.s = s; Z.x = cx - G.px * s; Z.y = cy - G.py * s; clampZ();
+  } else if (ptrs.size === 1 && !G.pinch) {
+    const dx = e.clientX - G.sx, dy = e.clientY - G.sy;
+    if (Math.abs(dx) + Math.abs(dy) > 10) G.moved = true;
+    if (G.moved) { Z.x = G.x0 + dx; Z.y = G.y0 + dy; clampZ(); }
+  }
+});
+function ptrEnd(e) {
+  if (!ptrs.has(e.pointerId)) return; ptrs.delete(e.pointerId);
+  if (!G || ptrs.size) return;
+  const g = G; G = null;
+  if (g.pinch) { if (Z.s < 1.05) resetZoom(); return; }
+  const dx = e.clientX - g.sx, dy = e.clientY - g.sy;
+  if (e.type === 'pointercancel') return;
+  const fitsX = img.offsetWidth * Z.s <= stage.clientWidth + 1;
+  if (g.moved) {
+    if (fitsX && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) (dx < 0 ? goRight : goLeft)();
+    return;
+  }
+  const fx = e.clientX / stage.clientWidth;                 // 輕點
+  if (fx < .3) return goLeft();
+  if (fx > .7) return goRight();
+  const now = Date.now();
+  if (now - lastTap < 300) {                                // 雙擊縮放
+    clearTimeout(tapTimer); lastTap = 0;
+    if (Z.s > 1.05) resetZoom();
+    else { const s = 2.5; Z.x = e.clientX - (e.clientX - Z.x) * s; Z.y = e.clientY - (e.clientY - Z.y) * s; Z.s = s; clampZ(); }
+  } else { lastTap = now; tapTimer = setTimeout(toggleUI, 260); }
+}
+stage.addEventListener('pointerup', ptrEnd); stage.addEventListener('pointercancel', ptrEnd);
+addEventListener('resize', () => { if (R.book && S.mode === 'single') { layoutImg(); clampZ(); } });
+
+/* ----- 捲動（條漫）模式 ----- */
+let io1, io2;
+function buildScroll() {
+  const sc = $('#scroll'); sc.innerHTML = '';
+  for (let i = 0; i < R.total; i++) { const d = document.createElement('div'); d.className = 'pg'; d.dataset.i = i; sc.appendChild(d); }
+  const load = async d => {
+    if (d.firstChild) return;
+    const i = +d.dataset.i; let url; try { url = await pageUrl(i); } catch { return; }
+    if (d.firstChild || !R.book) return;
+    const im = new Image(); im.alt = '';
+    im.onload = () => { d.classList.add('loaded'); d.style.height = ''; };
+    im.src = url; d.appendChild(im);
+  };
+  const unload = d => { if (!d.firstChild) return; d.style.height = d.offsetHeight + 'px'; d.firstChild.removeAttribute('src'); d.textContent = '';
+    const i = +d.dataset.i, p = R.urls.get(i); if (p) { R.urls.delete(i); p.then(u => URL.revokeObjectURL(u), () => {}); } };
+  io1 && io1.disconnect(); io2 && io2.disconnect();
+  io1 = new IntersectionObserver(es => es.forEach(e => e.isIntersecting ? load(e.target) : unload(e.target)), {root: sc, rootMargin: '150% 0px'});
+  io2 = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { R.idx = +e.target.dataset.i; updateUI(); saveProgress(); } }),
+    {root: sc, rootMargin: '-45% 0px -45% 0px'});
+  sc.querySelectorAll('.pg').forEach(p => { io1.observe(p); io2.observe(p); });
+  const first = sc.children[R.idx]; if (first) first.scrollIntoView();
+}
+$('#scroll').addEventListener('click', toggleUI);
+
+/* ----- 設定 ----- */
+function applySettings() {
+  if (!R.book) return;
+  const sc = S.mode === 'scroll';
+  stage.classList.toggle('hidden', sc); $('#scroll').classList.toggle('hidden', !sc);
+  R.tok++;
+  if (sc) { dropUrls(() => false); img.removeAttribute('src'); buildScroll(); updateUI(); }
+  else { $('#scroll').innerHTML = ''; io1 && io1.disconnect(); io2 && io2.disconnect(); dropUrls(() => false); show(R.idx); }
+  saveS();
+}
+$('#setbtn').addEventListener('click', () => {
+  const seg = (k, opts) => `<div class="seg" data-k="${k}">${opts.map(([v, t]) => `<button data-v="${v}" class="${S[k] === v ? 'on' : ''}">${t}</button>`).join('')}</div>`;
+  openSheet(`<h3>閱讀設定</h3>
+    <div class="opt"><span>閱讀模式</span>${seg('mode', [['single','單頁翻頁'],['scroll','直向捲動']])}</div>
+    <div class="opt"><span>翻頁方向</span>${seg('dir', [['rtl','日漫 ← 右往左'],['ltr','→ 左往右']])}</div>
+    <div class="opt"><span>頁面大小</span>${seg('fit', [['contain','整頁顯示'],['width','貼齊寬度']])}</div>
+    <div class="opt"><span>螢幕常亮</span><input class="chk" type="checkbox" id="wk" ${S.wake ? 'checked' : ''}></div>
+    <div class="opt" style="color:var(--mute);font-size:12px">雙指縮放、中間雙擊放大；「貼齊寬度」可上下拖曳。</div>`, e => {
+    const b = e.target.closest('.seg button');
+    if (e.target.id === 'wk') { S.wake = e.target.checked; saveS(); wakeLock(S.wake); return; }
+    if (!b) return;
+    const k = b.parentNode.dataset.k; S[k] = b.dataset.v;
+    b.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+    if (k === 'dir') updateUI(); else applySettings();
+  });
+});
+$('#back').addEventListener('click', () => { location.hash = ''; });
+$('#slider').addEventListener('input', e => { $('#pnum').textContent = e.target.value + ' / ' + R.total; });
+$('#slider').addEventListener('change', e => {
+  const p = +e.target.value - 1;
+  if (S.mode === 'scroll') { const el = $('#scroll').children[p]; el && el.scrollIntoView(); } else show(p);
+});
+document.addEventListener('keydown', e => {                 // 外接鍵盤 / 平板
+  if (!R.book || e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
+  if (e.key === 'ArrowLeft') goLeft(); else if (e.key === 'ArrowRight') goRight();
+  else if (e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); turn(1); } else if (e.key === 'PageUp') turn(-1);
+});
+
+/* ----- 螢幕常亮 ----- */
+let lock = null;
+async function wakeLock(on) {
+  try { if (lock) { await lock.release(); lock = null; }
+    if (on && S.wake && 'wakeLock' in navigator && R.book) lock = await navigator.wakeLock.request('screen'); } catch {}
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && R.book) wakeLock(true); });
+
+/* ----- 路由（讓手機「返回鍵」回到書櫃） ----- */
+function route() {
+  const m = location.hash.match(/^#\/read\/([\w-]+)/);
+  if (m) { if (!R.book || R.book.id !== m[1]) openBook(m[1]); } else if (R.book || !$('#reader').classList.contains('hidden')) closeBook();
+}
+addEventListener('hashchange', route);
+addEventListener('popstate', () => { if ($('#shade')) closeSheet(); });
+
+/* ----- 啟動 ----- */
+loadBooks().then(route);
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
